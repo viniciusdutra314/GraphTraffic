@@ -24,28 +24,6 @@ Preserve existing comments and docstrings unless the task calls for changing
 them. Use the paper as the reference for model semantics and avoid duplicating
 its explanations in the implementation.
 
-## Examples
-
-When explicitly told to create examples, put standalone examples of the public API in `examples/`. Write each
-example for someone reading the file to learn how to use the package. Include the
-imports and setup needed to run it directly.
-
-The test runner executes these same files. Use `@assert` to show expected results
-or meaningful properties so readers can see what should happen and the test
-suite can catch changes in behavior. Don't print things on the screen or do 
-any thing interactive in the examples.  
-
-For example, a date arithmetic example might show how adding a day handles a
-leap year:
-
-```julia
-using Dates
-
-day = Date(2024, 2, 28)
-
-@assert day + Day(1) == Date(2024, 2, 29) #leap year
-@assert day + Day(2) == Date(2024, 3, 1)
-```
 
 ## Error Handling
 The program should always throw exceptions / asserts in case of error, never silently ignore

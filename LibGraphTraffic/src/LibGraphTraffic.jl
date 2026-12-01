@@ -1,5 +1,6 @@
 module LibGraphTraffic
 
+import CSV
 using DataFrames: DataFrame
 using Distributions: Bernoulli, DiscreteNonParametric
 using Graphs
@@ -12,6 +13,7 @@ using Statistics: mean
 
 export Config, Simulation, Topology, MinimalPaths, RandomWalk, LimitedVisibility,
        simulate, simulate_batch, assign_capacity_per_edge, distribute_total_capacity
+export run_experiment
 export make_graph_connected!, TransitionMatrix, distances, transitions,
        expected_limited_visibility_route_length, average_expected_limited_visibility_route_length
 export Observer, ObserverEdgeQueue, ObserverEdgeReceivedMessages, ObserverEdgeCapacity,
@@ -33,5 +35,6 @@ include("observers.jl")
 include("modifiers.jl")
 include("simulation.jl")
 include("absorbing_markov_chain.jl")
+include("orchestrator.jl")
 end
 

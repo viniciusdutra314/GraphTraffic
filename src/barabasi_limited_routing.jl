@@ -1,91 +1,61 @@
-using GraphTraffic
-using GraphTraffic.orchestrator: Experiment,
-                                 run_simulation, run_analysis, run_visualization
-import GraphTraffic.orchestrator: simulation, analysis, visualization
+module BarabasiLimitedRouting
+
+using LibGraphTraffic
 using Graphs
 using DataFrames
 using CairoMakie
-using Random: MersenneTwister
+using Random: default_rng
 
-struct BarabasiLimitedRouting <: Experiment end
+function simulation(; ntasks::Integer=Threads.threadpoolsize())::DataFrame
+    n = 500
+    m = 1
+    message_rate = 0.01
+    iterations = 300_000
+    warmup = 30_000
+    initial_capacity_per_edge = 1
+    free_flow_rate = 0.999
+    free_flow_sampling_time = 100
+    graph = barabasi_albert(n, m; complete=true)
+    topology = Topology(graph)
+    visibilities = 0:diameter(graph)
+    expected_by_visibility = Dict(visibility => average_expected_limited_visibility_route_length(
+        graph; visibility_radius=visibility, ntasks) for visibility in visibilities)
 
-const BARABASI_PARAMETERS = (
-    n=500,
-    m=1,
-    message_rate=0.01,
-    iterations=300_000,
-    warmup=30_000,
-    initial_capacity_per_edge=1,
-    free_flow_rate=0.999,
-    free_flow_sampling_time=100,
-    seed=123456789,
-    # Empty means all visibilities, from zero through the graph diameter.
-    visibilities=Int[],
-)
+    capacity_modifier = ModifierEdgeCapacity(; free_flow_rate, free_flow_sampling_time)
+    config_options = (; message_rate, iterations, rng=default_rng(), observers=(ObserverVertexStats(; warmup),))
+    initial_capacity = assign_capacity_per_edge(graph, initial_capacity_per_edge)
 
-generate_barabasi() = barabasi_albert(
-    BARABASI_PARAMETERS.n, BARABASI_PARAMETERS.m;
-    complete=true, rng=MersenneTwister(BARABASI_PARAMETERS.seed))
-
-visibilities_to_simulate(graph) = isempty(BARABASI_PARAMETERS.visibilities) ?
-    collect(0:diameter(graph)) : BARABASI_PARAMETERS.visibilities
-
-function simulation(::Type{BarabasiLimitedRouting};
-                    output::AbstractString, num_threads::Integer, overwrite::Bool)
-    params = BARABASI_PARAMETERS
-    capacity_modifier = ModifierEdgeCapacity(
-        free_flow_rate=params.free_flow_rate,
-        free_flow_sampling_time=params.free_flow_sampling_time)
-    capacity_observer = ObserverEdgeCapacity(update_interval=params.free_flow_sampling_time)
-    graph = generate_barabasi()
-    initial_capacity = uniform_initial_capacity(graph, params.initial_capacity_per_edge)
-    adaptive_configs = [SimulationConfig(; graph, initial_capacity, routing=LimitedVisibility(visibility_radius),
-                                message_rate=params.message_rate,
-                                iterations=params.iterations, warmup=params.warmup,
-                                seed=params.seed,
-                                modifier=capacity_modifier, observers=[capacity_observer])
-               for visibility_radius in visibilities_to_simulate(graph)]
-    adaptive_results = call_graphtraffic_rs(adaptive_configs; output, num_threads, overwrite)
-
-    fixed_configs = [SimulationConfig(; graph=config.graph,
-                      initial_capacity=balanced_initial_capacity(
-                          config.graph, total_edge_capacity(adaptive_results[config.id]);
-                          rng=MersenneTwister(params.seed)),
-                      routing=config.routing, message_rate=config.message_rate,
-                      iterations=config.iterations, warmup=config.warmup, seed=config.seed,
-                      observers=config.observers)
-     for config in adaptive_configs]
-    call_graphtraffic_rs(fixed_configs; output, num_threads, append=true)
-    nothing
-end
-
-function analysis(::Type{BarabasiLimitedRouting},
-                  results::AbstractDict{SimulationID,SimulationResult};
-                  num_threads::Integer=1)
-    parameters = BARABASI_PARAMETERS
-    graph = generate_barabasi()
-    expected_by_visibility_radius = Dict{Int,Float64}()
-    rows = NamedTuple[]
-    for result in values(results)
-        routing = result.routing::LimitedVisibility
-        visibility_radius = Int(routing.radius)
-        expected = get!(expected_by_visibility_radius, visibility_radius) do
-            average_expected_limited_visibility_route_length(graph; visibility_radius, num_threads)
-        end
-        traveling_time = result.average_traveling_time
-        modifier = get(GraphTraffic.original_json_config(result), "modifier", nothing)
-        is_adaptive = !isnothing(modifier) && modifier["type"] == "ModifierEdgeCapacity"
-        push!(rows, (; simulation_id=string(result.id), visibility=visibility_radius,
-                     capacity_strategy=is_adaptive ? "adaptive" : "fixed",
-                     travel_time_ratio=traveling_time / expected,
-                     average_edge_capacity=average_edge_capacity(result; over=:final)))
+    function summarize(result::Simulation)::NamedTuple
+        visibility = Int(result.config.routing.radius)
+        capacity_strategy = isnothing(result.config.modifier) ? "fixed" : "adaptive"
+        expected = expected_by_visibility[visibility]
+        travel_time = average_traveling_time(observer(result, ObserverVertexStats))
+        return (; visibility, capacity_strategy, travel_time_ratio=travel_time / expected,
+                average_edge_capacity=average_edge_capacity(result),
+                total_edge_capacity=total_edge_capacity(result))
     end
-    DataFrame(rows)
+
+    adaptive_experiments = (
+        (; topology, config=Config(; config_options..., routing=LimitedVisibility(visibility),
+                                   initial_capacity, modifier=capacity_modifier))
+        for visibility in visibilities
+    )
+    adaptive = simulate_batch(adaptive_experiments, summarize; ntasks)
+
+    fixed_experiments = (
+        begin
+            capacity = distribute_total_capacity(graph, row.total_edge_capacity)
+            (; topology, config=Config(; config_options..., routing=LimitedVisibility(row.visibility),
+                                       initial_capacity=capacity))
+        end
+        for row in eachrow(adaptive)
+    )
+    fixed = simulate_batch(fixed_experiments, summarize; ntasks)
+    return sort!(vcat(adaptive, fixed), [:visibility, :capacity_strategy])
 end
 
-function visualization(::Type{BarabasiLimitedRouting},
-                       table::AbstractDataFrame;
-                       directory::AbstractString, num_threads::Integer=1)
+function visualization(table::AbstractDataFrame;
+                       directory::AbstractString)::Nothing
     adaptive = sort(table[table.capacity_strategy .== "adaptive", :], :visibility)
     fixed = sort(table[table.capacity_strategy .== "fixed", :], :visibility)
     figure = Figure(size=(1000, 400))
@@ -105,7 +75,8 @@ function visualization(::Type{BarabasiLimitedRouting},
                          title="Capacidade adaptada", yscale=log10, xticks=xtics)
     scatterlines!(capacity_axis, adaptive.visibility, adaptive.average_edge_capacity;
                   color=:green)
-    mkpath(directory)
     save(joinpath(directory, "barabasi-limited-routing.svg"), figure)
     nothing
+end
+
 end

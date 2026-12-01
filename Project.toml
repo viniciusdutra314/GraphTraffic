@@ -1,4 +1,4 @@
-name = "GraphTrafficPaper"
+name = "GraphTraffic"
 uuid = "e623e094-bd37-470e-879b-a3c9ec975740"
 version = "0.1.0"
 
@@ -6,25 +6,22 @@ version = "0.1.0"
 Cairo = "159f3aea-2a34-519c-b102-8c37f9878175"
 CairoMakie = "13f3f980-e62b-5c42-98c6-ff1f3baf88f0"
 DataFrames = "a93c6f00-e57d-5684-b7b6-d8193f3e46c0"
-GraphTraffic = "1b8d8c43-06e4-49e1-a63e-bcea520cf9c8"
 Graphs = "86223c79-3864-5bf0-83f7-82e725a168b6"
-JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
-Revise = "295af30f-e4ad-537b-8983-00126c2a3abe"
+LibGraphTraffic = "1b8d8c43-06e4-49e1-a63e-bcea520cf9c8"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
 
 [sources]
-GraphTraffic = {path = "GraphTraffic-jl"}
+LibGraphTraffic = {path = "LibGraphTraffic"}
 
 [compat]
 Cairo = "1"
 CairoMakie = "0.15"
 DataFrames = "1"
-GraphTraffic = "0.1"
 Graphs = "1"
-JSON = "1.11.0"
-Revise = "3.17.1"
+LibGraphTraffic = "0.1"
 StatsBase = "0.34.13"
-julia = "1.12"
+julia = "1.13"
 
 [extras]
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
