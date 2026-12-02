@@ -134,32 +134,32 @@ function run_ticks!(topology::Topology, config::Config, edge_states::Vector{Edge
 end
 
 
-function simulate_batch(experiments_iter::E, preprocessing_func::F;
+function simulate(jobs_iter::E, row_builder::F;
                         ntasks::Integer=Threads.threadpoolsize())::DataFrame where {E,F}
     ntasks > 0 || throw(ArgumentError("ntasks must be positive"))
     results = DataFrame()
     results_lock = ReentrantLock()
     iterator_lock = ReentrantLock()
-    experiments_iter = Iterators.Stateful(experiments_iter)
+    jobs_iter = Iterators.Stateful(jobs_iter)
 
-    function next_experiment()::Union{Nothing,NamedTuple}
+    function next_job()::Union{Nothing,NamedTuple}
         return lock(iterator_lock) do
-            if isempty(experiments_iter)
+            if isempty(jobs_iter)
                 return nothing
             end
-            return popfirst!(experiments_iter)::NamedTuple
+            return popfirst!(jobs_iter)::NamedTuple
         end
     end
     @sync for _ in 1:ntasks
         Threads.@spawn begin
-            experiment = next_experiment()
+            experiment = next_job()
             while !isnothing(experiment)
                 (; topology, config) = experiment
-                row = preprocessing_func(simulate(topology, config))::NamedTuple
+                row = row_builder(simulate(topology, config))::NamedTuple
                 lock(results_lock) do
                     push!(results, row; promote=true)
                 end
-                experiment = next_experiment()
+                experiment = next_job()
             end
         end
     end

@@ -12,7 +12,7 @@ using StaticGraphs: StaticGraph
 using Statistics: mean
 
 export Config, Simulation, Topology, MinimalPaths, RandomWalk, LimitedVisibility,
-       simulate, simulate_batch, assign_capacity_per_edge, distribute_total_capacity
+       simulate, assign_capacity_per_edge, distribute_total_capacity
 export run_experiment
 export make_graph_connected!, TransitionMatrix, distances, transitions,
        expected_limited_visibility_route_length, average_expected_limited_visibility_route_length

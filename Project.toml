@@ -1,7 +1,3 @@
-name = "GraphTraffic"
-uuid = "e623e094-bd37-470e-879b-a3c9ec975740"
-version = "0.1.0"
-
 [deps]
 Cairo = "159f3aea-2a34-519c-b102-8c37f9878175"
 CairoMakie = "13f3f980-e62b-5c42-98c6-ff1f3baf88f0"
