@@ -41,8 +41,13 @@ struct Topology{D<:DistanceCache,T<:TransitionCache}
 end
 
 function Topology(g::AbstractSimpleGraph)::Topology
-    assert_validate_graph(g)
-    graph = StaticGraph{Int,Int}(StaticGraph(SimpleGraph{Int}(g)))
+    !is_directed(g) || throw(ArgumentError("the simulator requires an undirected graph"))
+    2 <= nv(g) <= typemax(UInt16) || throw(ArgumentError("vertex count must be in 2:65535"))
+    simple_graph = SimpleGraph{Int}(g)
+    ne(simple_graph) == ne(g) || throw(ArgumentError("parallel edges are unsupported"))
+    is_connected(simple_graph) || throw(ArgumentError("the simulator requires a connected graph"))
+    !has_self_loops(simple_graph) || throw(ArgumentError("self loops are unsupported"))
+    graph = StaticGraph{Int,Int}(StaticGraph(simple_graph))
     edge2id = Dict(canonical_edge(edge) => id for (id,edge) in enumerate(edges(graph)))
     dc = DistanceCache(() -> build_distance_matrix(graph))
     tc = TransitionCache(() -> build_transitions(graph,dc()))

@@ -1,3 +1,5 @@
+import ProgressMeter
+
 struct Config{R<:Routing,C<:AbstractDict{<:AbstractEdge,<:Unsigned},
               S<:Tuple{Vararg{Observer}},M<:Union{Nothing,Modifier},G<:AbstractRNG}
     routing::R
@@ -11,7 +13,7 @@ struct Config{R<:Routing,C<:AbstractDict{<:AbstractEdge,<:Unsigned},
 
     function Config(; routing::Routing, message_rate::Real,
                     initial_capacity::AbstractDict{<:AbstractEdge,<:Unsigned},
-                    iterations::Integer, rng::AbstractRNG,
+                    iterations::Integer, rng::AbstractRNG=Random.default_rng(),
                     observers::Tuple{Vararg{Observer}}=(),
                     modifier::Union{Nothing,Modifier}=nothing,
                     metadata::AbstractDict{<:AbstractString}=Dict{String,Any}())::Config
@@ -31,7 +33,9 @@ struct Simulation{T<:Topology,C<:Config}
     edge_states::Vector{EdgeState}
 end
 
-function simulate(topology::Topology, config::Config)::Simulation
+simulate(graph::AbstractSimpleGraph, config::Config)::Simulation = simulate_on_topology(Topology(graph), config)
+
+function simulate_on_topology(topology::Topology, config::Config)::Simulation
     initial_capacity = deepcopy(config.initial_capacity)
     capacities = validate_initial_capacity(topology.graph,initial_capacity)
     prepared_observers = map(o -> prepare_observer(deepcopy(o),topology),config.observers)
@@ -134,34 +138,56 @@ function run_ticks!(topology::Topology, config::Config, edge_states::Vector{Edge
 end
 
 
-function simulate(jobs_iter::E, row_builder::F;
-                        ntasks::Integer=Threads.threadpoolsize())::DataFrame where {E,F}
-    ntasks > 0 || throw(ArgumentError("ntasks must be positive"))
-    results = DataFrame()
-    results_lock = ReentrantLock()
-    iterator_lock = ReentrantLock()
-    jobs_iter = Iterators.Stateful(jobs_iter)
-
-    function next_job()::Union{Nothing,NamedTuple}
-        return lock(iterator_lock) do
-            if isempty(jobs_iter)
-                return nothing
-            end
-            return popfirst!(jobs_iter)::NamedTuple
+function shuffle_identity_groups(items::Vector{T},projection=identity,rng::AbstractRNG=Random.default_rng())::Vector{T} where T
+    identity_dict = IdDict{Any, Vector{T}}()
+    groups = Vector{T}[]
+    for item in items
+        equivalent_items = get!(identity_dict, projection(item)) do
+            group = T[]
+            push!(groups, group)
+            group
         end
+        push!(equivalent_items, item)
     end
+    shuffle!(rng,groups)
+    foreach(group -> shuffle!(rng,group),groups)
+    return collect(Iterators.flatten(groups))
+end
+
+function simulate(jobs::AbstractVector{<:Tuple{AbstractSimpleGraph,Config}},
+                  row_builder::F;
+                  ntasks::Integer=Threads.threadpoolsize())::DataFrame where {F}
+    ntasks > 0 || throw(ArgumentError("ntasks must be positive"))
+    shuffled_jobs=shuffle_identity_groups(jobs,first)
+
+    total_num_jobs = length(shuffled_jobs)
+    rows = Vector{NamedTuple}(undef,total_num_jobs)
+    topology_lock = ReentrantLock()
+    current_graph,_ = first(shuffled_jobs)
+    current_topology = Topology(current_graph)
+    current_index=1
+    p=ProgressMeter.Progress(total_num_jobs)
+
     @sync for _ in 1:ntasks
         Threads.@spawn begin
-            experiment = next_job()
-            while !isnothing(experiment)
-                (; topology, config) = experiment
-                row = row_builder(simulate(topology, config))::NamedTuple
-                lock(results_lock) do
-                    push!(results, row; promote=true)
+            while true
+                work = lock(topology_lock) do
+                    i = current_index
+                    i > total_num_jobs && return nothing
+                    graph, config = shuffled_jobs[i]
+                    if graph !== current_graph
+                        current_topology = Topology(graph)
+                        current_graph = graph
+                    end
+                    current_index += 1
+                    return (i,current_topology, config)
                 end
-                experiment = next_job()
+                work === nothing && break
+                i,topology, config = work
+                rows[i]=row_builder(simulate_on_topology(topology, config))
+                ProgressMeter.next!(p)
             end
         end
     end
-    return results
+    return DataFrame(rows)
 end

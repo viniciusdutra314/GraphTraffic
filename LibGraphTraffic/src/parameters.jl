@@ -10,15 +10,6 @@ struct LimitedVisibility <: Routing
     end
 end
 
-function assert_validate_graph(graph::AbstractSimpleGraph)::Nothing
-    !is_directed(graph) || throw(ArgumentError("the simulator requires an undirected graph"))
-    2 <= nv(graph) <= typemax(UInt16) || throw(ArgumentError("vertex count must be in 2:65535"))
-    is_connected(graph) || throw(ArgumentError("the simulator requires a connected graph"))
-    #even though the type is called AbstractSIMPLEGraph, it can be non simple
-    !has_self_loops(graph) || throw(ArgumentError("self loops are unsupported"))
-    nothing
-end
-
 function canonical_edge(edge::AbstractEdge)::Edge{Int}
     source, target = src(edge), dst(edge)
     return is_canonical_edge(edge) ? Edge(Int(source),Int(target)) : Edge(Int(target),Int(source))
