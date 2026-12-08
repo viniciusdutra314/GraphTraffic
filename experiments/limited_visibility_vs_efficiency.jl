@@ -11,9 +11,9 @@ import JLD2
 
 
 function prepare_graphs(ntasks::Integer)::Dict{String,SimpleGraph}
-    N=1_000
-    E=2_000
-    β=0.1
+    N = 1_000
+    E = 2_000
+    β = 0.1
     graph_barabasi=make_graph_connected!(barabasi_albert(N, E ÷ N, complete=true))
     graph_erdos_reny=make_graph_connected!(erdos_renyi(N, E))
     graph_watts_strogatz=make_graph_connected!(watts_strogatz_given_m(N, E, β))
@@ -24,46 +24,44 @@ end
 
 
 
-function generate_data(graphs::Dict{String,SimpleGraph},output_file::AbstractString, ntasks::Integer)::DataFrame
-    iterations=20_000
-    free_flow_rate=0.99
-    free_flow_sampling_time=1_000
-    message_rate=1e-1
-    modifier=ModifierEdgeCapacity(; free_flow_rate, free_flow_sampling_time)
-    observers=(ObserverVertexStats(),)
-    
+function generate_data(graphs::AbstractDict{<:AbstractString,<:AbstractSimpleGraph},
+                       output_file::AbstractString, ntasks::Integer)::Nothing
+    iterations = 20_000
+    free_flow_rate = 0.99
+    free_flow_sampling_time = 1_000
+    message_rate = 0.1
+    modifier = ModifierEdgeCapacity(; free_flow_rate, free_flow_sampling_time)
+    observers = (ObserverVertexStats(),)
     adapted_capacity_jobs = Tuple{AbstractSimpleGraph,Config}[]
     for (graph_name, graph) in graphs
         initial_capacity = assign_capacity_per_edge(graph, 1)
         for visibility in 0:diameter(graph)
-            config = Config(; routing=LimitedVisibility(visibility),
-                observers,
-                message_rate, initial_capacity, iterations, modifier, metadata=Dict(
-                ["graph_name" => graph_name,"capacity_strategy" => "adapted",
-                 "job_id" => length(adapted_capacity_jobs)+1
-            ]))
+            config = Config(; routing=LimitedVisibility(visibility), observers,
+                message_rate, initial_capacity, iterations, modifier,
+                metadata=Dict("graph_name" => graph_name, "capacity_strategy" => "adapted",
+                              "job_id" => length(adapted_capacity_jobs)+1))
             push!(adapted_capacity_jobs, (graph, config))
         end
     end
 
+    simulate(adapted_capacity_jobs, output_file; ntasks)
 
-    df_adapted=simulate(adapted_capacity_jobs,output_file;ntasks)
-    fixed_capacity_jobs = Tuple{AbstractSimpleGraph,Config}[]
-    for row in eachrow(df_adapted)
-        graph, original = adapted_capacity_jobs[row.job_id]
-        shared = (; original.routing, original.message_rate,
-                original.iterations, original.observers)
-        config = Config(;
-            shared...,
-            initial_capacity=distribute_total_capacity(graph, row.total_capacity),
-            metadata=merge(original.metadata, Dict("capacity_strategy" => "fixed")),
-        )
-        push!(fixed_capacity_jobs, (graph, config))
+    fixed_capacity_jobs = JLD2.jldopen(output_file, "r") do file
+        jobs = file["jobs"]
+        return map(collect(keys(jobs))) do job_id
+            sim = jobs[job_id]
+            graph, original = adapted_capacity_jobs[sim.config.metadata["job_id"]]
+            config = Config(; original.routing, original.message_rate,
+                original.iterations, original.observers,
+                initial_capacity=distribute_total_capacity(graph, total_edge_capacity(sim)),
+                metadata=merge(original.metadata, Dict("capacity_strategy" => "fixed")))
+            return (graph, config)
+        end
     end
-    df_fixed=simulate(fixed_capacity_jobs, output_file;ntasks)
-    return vcat(df_adapted,df_fixed)
-
+    simulate(fixed_capacity_jobs, output_file; ntasks, append=true)
+    return nothing
 end
+
 
 function analyze(sim::SimulationResult)::NamedTuple
     conf=sim.config
@@ -111,7 +109,7 @@ function visualize(table::DataFrame, directory::AbstractString)::Nothing
         ticks=range(0,diameter,step=max(1,diameter ÷ 5))
         ax_travel.xticks=(ticks,string.(ticks))
         ax_capacity.xticks=(ticks,string.(ticks))
-        scatter!(ax_capacity,graph_df.visibility,graph_df.total_capacity ./ E)
+        scatter!(ax_capacity,graph_df.visibility,graph_df.average_capacity)
         for df in groupby(graph_df, :capacity_strategy)
             strategy = first(df.capacity_strategy)
             strategy_label= strategy == "adapted" ? "Adaptive edge capacity " : "Fixed edge capacity"

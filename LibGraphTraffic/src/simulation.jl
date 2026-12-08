@@ -211,10 +211,10 @@ end
 
 function simulate(jobs::AbstractVector{<:Tuple{AbstractSimpleGraph,Config}},
     output_path::AbstractString;
-    ntasks::Integer=Threads.threadpoolsize())::Nothing
+    ntasks::Integer=Threads.threadpoolsize(), append::Bool=false)::Nothing
     ntasks > 0 || throw(ArgumentError("ntasks must be positive"))
     write_lock = ReentrantLock()
-    JLD2.jldopen(output_path, "w") do f
+    JLD2.jldopen(output_path, append ? "a+" : "w") do f
         on_result = sim -> lock(write_lock) do
             f["jobs/$(UUIDs.uuid4())"] = sim
         end

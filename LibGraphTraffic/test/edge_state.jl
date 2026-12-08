@@ -14,7 +14,7 @@ end
         messages = edge_queue_messages([false,true,directions...])
         sim = new_sim(path_graph(2);routing=MinimalPaths(),capacity=1,observers=())
         for message in messages
-            edge_id = GT.canonical_edge_id(sim.topology,Edge(source(message),destination(message)))
+            edge_id = GT.canonical_edge_id(Topology(sim.graph),Edge(source(message),destination(message)))
             GT.add_message!(sim.edge_states[edge_id],message)
         end
         return only(sim.edge_states).queue == messages
