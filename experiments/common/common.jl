@@ -1,5 +1,6 @@
 using Graphs
 using Random
+using CairoMakie
 using IGraphs
 using Colors
 using LibGraphTraffic

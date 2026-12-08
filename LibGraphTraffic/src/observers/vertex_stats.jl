@@ -54,7 +54,5 @@ function average_delay(observer::ObserverVertexStats)::Float64
 end
 
 function average_traveling_time(observer::ObserverVertexStats)::Float64
-    arrived = sum(Float64,observer.arrived)
-    arrived > 0 || throw(ArgumentError("no arrived packets to average"))
-    return sum(Float64,observer.travel_time) / arrived
+    return sum(Float64,observer.travel_time) / sum(Float64,observer.arrived)
 end

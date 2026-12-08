@@ -1,3 +1,6 @@
+import JLD2
+import CSV
+using DataFrames: DataFrame
 
 function experiment_directory(experiment::Module)::String
     project = Base.active_project()
@@ -7,30 +10,53 @@ end
 
 function run_experiment(experiment_module::Module,start_from::Symbol;
                         directory::AbstractString=experiment_directory(experiment_module),
-                        overwrite::Bool=false, ntasks::Integer=Threads.threadpoolsize())::DataFrame
+                        overwrite::Bool=false, ntasks::Integer=Threads.threadpoolsize())::Nothing
     ntasks > 0 || throw(ArgumentError("ntasks must be positive"))
-    start_from in (:generate_data, :visualize) || throw(ArgumentError("invalid pipeline stage"))
-    generate_data_func = getfield(experiment_module, :generate_data)
-    visualize_func = getfield(experiment_module, :visualize)
-    
-    csv_path = joinpath(directory, "analysis.csv")
-    figures = joinpath(directory, "figures")
-    mkpath(figures)
-    mkpath(directory)
+    stages = (:prepare_graphs, :generate_data, :analyze, :visualize)
+    stage = findfirst(==(start_from), stages)
+    stage !== nothing || throw(ArgumentError("invalid pipeline stage"))
+    artefacts_dir = joinpath(directory, "artefacts")
+    graphs_file = joinpath(artefacts_dir, "graphs.jld2")
+    simulations_file = joinpath(artefacts_dir, "simulations-results.jld2")
+    csv_path = joinpath(artefacts_dir, "analysis.csv")
+
+    if stage > 1
+        input_path = (graphs_file, simulations_file, csv_path)[stage - 1]
+        isfile(input_path) || throw(ArgumentError("required input does not exist: $input_path"))
+    end
     if !overwrite
-        !isfile(csv_path) ||
-            throw(ArgumentError("output already exists: $csv_path; pass overwrite=true to overwrite"))
-         isempty(readdir(figures)) ||
-            throw(ArgumentError("output already exists: $figures; pass overwrite=true to overwrite"))
+        for path in [graphs_file, simulations_file, csv_path][stage:end]
+            !isfile(path) || throw(ArgumentError("output already exists: $path; pass overwrite=true to overwrite"))
+        end
     end
-    table::DataFrame = if start_from === :generate_data
-        data = generate_data_func(ntasks)
-        CSV.write(csv_path, data)
-        data
-    else
-        CSV.read(csv_path, DataFrame)
+    mkpath(artefacts_dir)
+
+    if start_from === :generate_data
+        @goto generate_data
+    elseif start_from === :analyze
+        @goto analyze
+    elseif start_from === :visualize
+        @goto visualize
     end
-   
-    visualize_func(table, figures)
-    return table
+
+    graphs::Dict{String,SimpleGraph} = experiment_module.prepare_graphs(ntasks)
+    JLD2.jldsave(graphs_file; graphs)
+
+    @label generate_data
+    graphs = JLD2.load(graphs_file, "graphs")
+    experiment_module.generate_data(graphs, simulations_file, ntasks)::Nothing
+
+    @label analyze
+    rows = JLD2.jldopen(simulations_file, "r") do file
+        jobs = file["jobs"]
+        return map(collect(keys(jobs))) do job_uuid
+            experiment_module.analyze(jobs[job_uuid])
+        end
+    end
+    CSV.write(csv_path, DataFrame(rows))
+
+    @label visualize
+    table = CSV.read(csv_path, DataFrame)
+    experiment_module.visualize(table, directory)::Nothing
+    return nothing
 end

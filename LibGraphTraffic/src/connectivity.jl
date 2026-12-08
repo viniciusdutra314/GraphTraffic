@@ -4,7 +4,7 @@
 Connect a nonempty graph in place and return `g`. Prefer degree-preserving
 edge swaps; add an edge only when no swap between components is possible.
 """
-function make_graph_connected!(g::SimpleGraph; rng::AbstractRNG=Random.default_rng())
+function make_graph_connected!(g::G; rng::AbstractRNG=Random.default_rng())::G where G<:AbstractSimpleGraph
     nv(g) > 0 || throw(ArgumentError("graph must contain at least one vertex"))
 
     # A connected component is a tree exactly when m == n - 1.

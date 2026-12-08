@@ -1,4 +1,6 @@
 import ProgressMeter
+import JLD2
+import UUIDs
 
 struct Config{R<:Routing,C<:AbstractDict{<:AbstractEdge,<:Unsigned},
               S<:Tuple{Vararg{Observer}},M<:Union{Nothing,Modifier},G<:AbstractRNG}
@@ -33,9 +35,18 @@ struct Simulation{T<:Topology,C<:Config}
     edge_states::Vector{EdgeState}
 end
 
-simulate(graph::AbstractSimpleGraph, config::Config)::Simulation = simulate_on_topology(Topology(graph), config)
+struct SimulationResult{G<:AbstractSimpleGraph,C<:Config}
+    graph::G
+    config::C
+    edge_states::Vector{EdgeState}
+    function SimulationResult(s::Simulation)::SimulationResult
+        return new{typeof(s.topology.graph),typeof(s.config)}(s.topology.graph,s.config,s.edge_states)
+    end
+end
 
-function simulate_on_topology(topology::Topology, config::Config)::Simulation
+simulate(graph::AbstractSimpleGraph, config::Config)::SimulationResult = simulate_on_topology(Topology(graph), config)
+
+function simulate_on_topology(topology::Topology, config::Config)::SimulationResult
     initial_capacity = deepcopy(config.initial_capacity)
     capacities = validate_initial_capacity(topology.graph,initial_capacity)
     prepared_observers = map(o -> prepare_observer(deepcopy(o),topology),config.observers)
@@ -49,32 +60,32 @@ function simulate_on_topology(topology::Topology, config::Config)::Simulation
         metadata=config.metadata)
     routing_table = prepare_routing(prepared_config.routing,topology)
     run_ticks!(topology,prepared_config,edge_states,routing_table)
-    return Simulation(topology,prepared_config,edge_states)
+    return SimulationResult(Simulation(topology,prepared_config,edge_states))
 end
 
-function Base.getproperty(sim::Simulation, name::Symbol)::Any
+function Base.getproperty(sim::SimulationResult, name::Symbol)::Any
     if name === :observers
         return getfield(sim,:config).observers
     end
     return getfield(sim,name)
 end
 
-Base.propertynames(sim::Simulation, private::Bool=false)::Tuple{Vararg{Symbol}} =
+Base.propertynames(sim::SimulationResult, private::Bool=false)::Tuple{Vararg{Symbol}} =
     (fieldnames(typeof(sim))...,:observers)
 
-function observer(sim::Simulation, ::Type{O})::O where {O<:Observer}
+function observer(sim::SimulationResult, ::Type{O})::O where {O<:Observer}
     index = findfirst(o -> typeof(o) === O,sim.observers)
     index !== nothing || throw(ArgumentError("simulation does not have an observer of type $O"))
     return sim.observers[index]
 end
 
-function total_edge_capacity(sim::Simulation)::UInt
+function total_edge_capacity(sim::SimulationResult)::UInt
     total = sum((BigInt(edge.capacity) for edge in sim.edge_states); init=big(0))
     total <= typemax(UInt) || throw(ArgumentError("total edge capacity does not fit UInt"))
     return UInt(total)
 end
 
-average_edge_capacity(sim::Simulation)::Float64 = mean(Float64(edge.capacity) for edge in sim.edge_states)
+average_edge_capacity(sim::SimulationResult)::Float64 = mean(Float64(edge.capacity) for edge in sim.edge_states)
 
 function generate_messages!(topology::Topology, config::Config, edge_states::Vector{EdgeState},
                             rng::AbstractRNG, routing_table::T,
@@ -138,7 +149,7 @@ function run_ticks!(topology::Topology, config::Config, edge_states::Vector{Edge
 end
 
 
-function shuffle_identity_groups(items::Vector{T},projection=identity,rng::AbstractRNG=Random.default_rng())::Vector{T} where T
+function shuffle_identity_groups(items::AbstractVector{T},projection::F=identity,rng::AbstractRNG=Random.default_rng())::Vector{T} where {T,F}
     identity_dict = IdDict{Any, Vector{T}}()
     groups = Vector{T}[]
     for item in items
@@ -154,14 +165,16 @@ function shuffle_identity_groups(items::Vector{T},projection=identity,rng::Abstr
     return collect(Iterators.flatten(groups))
 end
 
-function simulate(jobs::AbstractVector{<:Tuple{AbstractSimpleGraph,Config}},
-                  row_builder::F;
-                  ntasks::Integer=Threads.threadpoolsize())::DataFrame where {F}
+function simulate_with(jobs::AbstractVector{<:Tuple{AbstractSimpleGraph,Config}},
+                  on_result::F;
+                  ntasks::Integer=Threads.threadpoolsize())::Nothing where {F}
     ntasks > 0 || throw(ArgumentError("ntasks must be positive"))
     shuffled_jobs=shuffle_identity_groups(jobs,first)
 
     total_num_jobs = length(shuffled_jobs)
-    rows = Vector{NamedTuple}(undef,total_num_jobs)
+    if total_num_jobs == 0
+        return nothing
+    end
     topology_lock = ReentrantLock()
     current_graph,_ = first(shuffled_jobs)
     current_topology = Topology(current_graph)
@@ -173,21 +186,39 @@ function simulate(jobs::AbstractVector{<:Tuple{AbstractSimpleGraph,Config}},
             while true
                 work = lock(topology_lock) do
                     i = current_index
-                    i > total_num_jobs && return nothing
+                    if i > total_num_jobs
+                        return nothing
+                    end
                     graph, config = shuffled_jobs[i]
                     if graph !== current_graph
                         current_topology = Topology(graph)
                         current_graph = graph
                     end
                     current_index += 1
-                    return (i,current_topology, config)
+                    return (current_topology, config)
                 end
-                work === nothing && break
-                i,topology, config = work
-                rows[i]=row_builder(simulate_on_topology(topology, config))
+                if work === nothing
+                    break
+                end
+                topology, config = work
+                on_result(simulate_on_topology(topology, config))
                 ProgressMeter.next!(p)
             end
         end
     end
-    return DataFrame(rows)
+    return nothing
+end
+
+function simulate(jobs::AbstractVector{<:Tuple{AbstractSimpleGraph,Config}},
+    output_path::AbstractString;
+    ntasks::Integer=Threads.threadpoolsize())::Nothing
+    ntasks > 0 || throw(ArgumentError("ntasks must be positive"))
+    write_lock = ReentrantLock()
+    JLD2.jldopen(output_path, "w") do f
+        on_result = sim -> lock(write_lock) do
+            f["jobs/$(UUIDs.uuid4())"] = sim
+        end
+        simulate_with(jobs, on_result; ntasks=ntasks)
+    end
+    return nothing
 end
