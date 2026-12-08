@@ -1,18 +1,18 @@
 @testset "Graph validation requires connectivity" begin
     graph = path_graph(4)
-    @test nv(CachedTopology(graph).graph) == 4
+    @test nv(Topology(graph).graph) == 4
     # Removing the middle edge splits the path into {1, 2} and {3, 4}.
     rem_edge!(graph, 2, 3)
-    @test_throws ArgumentError("the simulator requires a connected graph") CachedTopology(graph)
+    @test_throws ArgumentError("the simulator requires a connected graph") Topology(graph)
 end
 
 @testset "Simulator graph input errors" begin
-    @test_throws ArgumentError("the simulator requires an undirected graph") CachedTopology(complete_digraph(2))
-    @test_throws ArgumentError("vertex count must be in 2:65535") CachedTopology(SimpleGraph(1))
-    @test_throws ArgumentError("vertex count must be in 2:65535") CachedTopology(SimpleGraph(65536))
+    @test_throws ArgumentError("the simulator requires an undirected graph") Topology(complete_digraph(2))
+    @test_throws ArgumentError("vertex count must be in 2:65535") Topology(SimpleGraph(1))
+    @test_throws ArgumentError("vertex count must be in 2:65535") Topology(SimpleGraph(65536))
     graph = path_graph(2)
     add_edge!(graph, 1, 1)
-    @test_throws ArgumentError("self loops are unsupported") CachedTopology(graph)
+    @test_throws ArgumentError("self loops are unsupported") Topology(graph)
 end
 
 @testset "Limited visibility radius fits UInt16" begin
@@ -28,18 +28,21 @@ end
     graph = path_graph(3)
     first_edge, second_edge = Edge(1, 2), Edge(2, 3)
     valid = Dict(first_edge => UInt(7), second_edge => UInt(2))
-    @test_throws ArgumentError("initial_capacity contains duplicate undirected edges") Simulation(
-        graph; routing=MinimalPaths(), message_rate=0.5, initial_capacity=merge(valid, Dict(Edge(2, 1) => UInt(3))),
+    @test_throws ArgumentError("initial_capacity contains duplicate undirected edges") simulate(
+        graph, Config(; routing=MinimalPaths(), message_rate=0.5, iterations=0, rng=Xoshiro(1),
+                         initial_capacity=merge(valid, Dict(Edge(2, 1) => UInt(3)))),
     )
-    @test_throws ArgumentError("initial_capacity edges must match graph edges") Simulation(
-        graph; routing=MinimalPaths(), message_rate=0.5, initial_capacity=Dict(first_edge => UInt(7)),
+    @test_throws ArgumentError("initial_capacity edges must match graph edges") simulate(
+        graph, Config(; routing=MinimalPaths(), message_rate=0.5, iterations=0, rng=Xoshiro(1),
+                         initial_capacity=Dict(first_edge => UInt(7))),
     )
-    @test_throws ArgumentError("initial_capacity values must be positive and fit UInt") Simulation(
-        graph; routing=MinimalPaths(), message_rate=0.5, initial_capacity=merge(valid, Dict(second_edge => UInt(0))),
+    @test_throws ArgumentError("initial_capacity values must be positive and fit UInt") simulate(
+        graph, Config(; routing=MinimalPaths(), message_rate=0.5, iterations=0, rng=Xoshiro(1),
+                         initial_capacity=merge(valid, Dict(second_edge => UInt(0)))),
     )
-    @test_throws ArgumentError("initial_capacity values must be positive and fit UInt") Simulation(
-        graph; routing=MinimalPaths(), message_rate=0.5,
-        initial_capacity=Dict(first_edge => UInt128(7), second_edge => UInt128(typemax(UInt)) + 1),
+    @test_throws ArgumentError("initial_capacity values must be positive and fit UInt") simulate(
+        graph, Config(; routing=MinimalPaths(), message_rate=0.5, iterations=0, rng=Xoshiro(1),
+                         initial_capacity=Dict(first_edge => UInt128(7), second_edge => UInt128(typemax(UInt)) + 1)),
     )
 end
 

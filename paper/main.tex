@@ -239,6 +239,23 @@ target $\eta$ was satisfied for every edge. This method is a heuristic:
 we have not proved convergence or global optimality. Nevertheless, we
 obtained good results with this heuristic in our simulations.
 
+\subsection{Uniform capacity distribution}
+
+To assess the effect of a non-uniform allocation of edge capacities, we
+compare it with an allocation that is as uniform as possible while preserving
+the total capacity. This comparison helps distinguish the effect of the
+capacity distribution from that of the total capacity alone.
+
+Let $C_{\mathrm{total}} = \sum_{e \in E} C_e$ denote the total edge capacity.
+Since $C_{\mathrm{total}}$ is not necessarily divisible by $|E|$, an exactly
+uniform allocation may be impossible. We therefore assign each edge a
+capacity of $\lfloor C_{\mathrm{total}}/|E| \rfloor$ and distribute the remaining
+$C_{\mathrm{total}} \bmod |E|$ units among distinct edges selected uniformly
+at random. This procedure preserves the total capacity and ensures that
+the capacities of any two edges differ by at most one unit.
+
+
+
 \section{Results}
 
 \section{Discussion}
