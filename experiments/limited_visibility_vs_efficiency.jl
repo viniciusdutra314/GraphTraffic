@@ -4,8 +4,9 @@ using Graphs: barabasi_albert, erdos_renyi, diameter
 using Graphs.SimpleGraphs: AbstractSimpleGraph
 using Graphs
 using DataFrames
+using StatsBase
 using LibGraphTraffic
-import ..random_geometric_graph, ..watts_strogatz_given_m
+import ..random_geometric_graph, ..watts_strogatz_given_m, ..distance_histogram
 using CairoMakie
 import JLD2
 
@@ -84,53 +85,70 @@ end
 
 
 function visualize(table::DataFrame, directory::AbstractString)::Nothing
-    sort!(table, [:graph_type, :visibility])
-    scale=50
-    fig_travel_time=Figure(size=(16,11) .* scale )
-    fig_avg_capacity=Figure(size=(16,9) .* scale)
-    axes_travel_time=[Axis(fig_travel_time[i, j]) for i in 1:2, j in 1:2]
-    axes_capacity=[Axis(fig_avg_capacity[i, j],yscale=log10) for i in 1:2, j in 1:2]
-    linkyaxes!(axes_capacity...)
-    graph_type_to_pretty_name=Dict(
-        "barabasi" =>"Barabási–Albert",
+    graph_titles = Dict(
+        "barabasi" => "Barabási–Albert",
         "erdos" => "Erdős–Rényi",
+        "random_geometric" => "Random Geometric",
         "watts_strogatz" => "Watts–Strogatz",
-        "random_geometric" => "Random geometric",
     )
+    graphs = JLD2.load(joinpath(directory, "artefacts", "graphs.jld2"), "graphs")
+    graph_names = sort(collect(keys(graphs)))
 
+    function make_figure(ylabel; height=11, yscale=identity)
+        fig = Figure(size=(16, height) .* 50)
+        axes = [Axis(fig[i, j]; yscale) for i in 1:2 for j in 1:2]
+        for (ax, name) in zip(axes, graph_names)
+            ax.title = graph_titles[name]
+            radii = sort(unique(Int.(table.visibility[table.graph_type .== name])))
+            diameter = maximum(radii)
+            ticks = range(0, diameter; step=max(1, diameter ÷ 5))
+            ax.xticks = (ticks, string.(ticks))
+        end
+        Label(fig[1:2, 0], ylabel; rotation=π/2)
+        Label(fig[3, 1:2], "Visibility radius")
+        return fig, axes
+    end
 
-    for (ax_travel,ax_capacity, graph_df) in zip(axes_travel_time,axes_capacity, groupby(table, :graph_type))
-        graph_type=first(graph_df.graph_type)
-        title=graph_type_to_pretty_name[graph_type]
-        ax_travel.title=title
-        ax_capacity.title=title
-        radii= sort(unique(Int.(graph_df.visibility)))
-        diameter=maximum(radii)
-        ticks=range(0,diameter,step=max(1,diameter ÷ 5))
-        ax_travel.xticks=(ticks,string.(ticks))
-        ax_capacity.xticks=(ticks,string.(ticks))
-        scatter!(ax_capacity,graph_df.visibility,graph_df.average_capacity)
+    fig_distance, axes_distance = make_figure("Fraction of pairs beyond radius"; yscale=log10)
+    fig_travel_time, axes_travel_time = make_figure("Mean travel time / theoretical free-flow mean")
+    fig_capacity, axes_capacity = make_figure("Average edge capacity"; height=9, yscale=log10)
+    linkyaxes!(axes_distance...)
+    linkyaxes!(axes_capacity...)
+
+    for (ax, name) in zip(axes_distance, graph_names)
+        histogram = distance_histogram(graphs[name])
+        distances = sort(collect(keys(histogram)))
+        counts = [histogram[d] for d in distances]
+        total = sum(counts)
+        survival = (total .- cumsum(counts[begin:end-1])) ./ total
+        barplot!(ax, distances[begin:end-1], survival; fillto=1e-6, color=:green)
+    end
+
+    sort!(table, [:graph_type, :visibility])
+    for (ax_travel, ax_capacity, graph_df) in zip(
+        axes_travel_time, axes_capacity, groupby(table, :graph_type; sort=true)
+    )
+        hlines!(ax_travel,1.0,color=:gray,alpha=0.9,linestyle=:dashdot,label="Free-flow reference")
+        scatter!(ax_capacity, graph_df.visibility, graph_df.average_capacity,color=:darkorange)
         for df in groupby(graph_df, :capacity_strategy)
-            strategy = first(df.capacity_strategy)
-            strategy_label= strategy == "adapted" ? "Adaptive edge capacity " : "Fixed edge capacity"
-            color = strategy == "fixed" ? :blue : :red
+            fixed = first(df.capacity_strategy) == "fixed"
             scatter!(ax_travel, df.visibility, df.real_avg_time ./ df.expected_avg_time;
-                    color, label=strategy_label)
+                color=fixed ? :blue : :red,
+                label=fixed ? "Uniform edge capacity" : "Non-uniform edge capacity")
         end
     end
-    Label(fig_travel_time[1:2, 0], "Normalized mean travel time"; rotation=π/2)
-    Label(fig_travel_time[3,1:2],   "Visibility radius")
     Legend(fig_travel_time[0, 1:2], axes_travel_time;
-        orientation = :horizontal,
-        unique = true,
-        framevisible = false,
+        orientation=:horizontal, unique=true, framevisible=false)
+
+
+    for (filename, fig) in (
+        ("distance_survival.pdf", fig_distance),
+        ("normalized_mean_travel_time.pdf", fig_travel_time),
+        ("avg_capacity.pdf", fig_capacity),
     )
-    Label(fig_avg_capacity[1:2, 0], "Average edge capacity"; rotation=π/2)
-    Label(fig_avg_capacity[3,1:2],   "Visibility radius")
-
-    save(joinpath(directory,"normalized_mean_travel_time.pdf"), fig_travel_time)
-    save(joinpath(directory,"avg_capacity.pdf"), fig_avg_capacity)
-
+        save(joinpath(directory, filename), fig)
+    end
+    display(fig_travel_time)
     return nothing
 end
 

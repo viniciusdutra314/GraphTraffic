@@ -5,6 +5,7 @@ using IGraphs
 using Colors
 using LibGraphTraffic
 using DataFrames
+using StatsBase: countmap
 import CSV
 
 include("orchestrator.jl")
@@ -15,6 +16,21 @@ const graph_type_to_colors=Dict{String,RGB}(
     "geometrico" => RGB(0.0,1.0,0.0),
     "watts" => RGB(0.569, 0.255, 0.675)
 )
+
+function distance_histogram(graph::Graphs.AbstractSimpleGraph)::Dict{UInt,UInt}
+    dist_histogram=Dict{UInt,UInt}() 
+    for source in vertices(graph)
+        partial_histogram=countmap(gdistances(graph,source))
+        for (distance,occurrences) in partial_histogram
+            dist_histogram[distance] = get(dist_histogram, distance, 0) + occurrences
+        end
+    end    
+    delete!(dist_histogram,0)
+    for d in keys(dist_histogram)
+        dist_histogram[d] ÷= 2
+    end
+    return dist_histogram
+end
 
 
 function random_geometric_graph(n::Integer, m_expected::Integer;
