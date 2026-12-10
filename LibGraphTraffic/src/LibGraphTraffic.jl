@@ -11,7 +11,7 @@ using SparseArrays: SparseMatrixCSC, spzeros
 using StaticGraphs: StaticGraph
 using Statistics: mean
 
-export Config, Simulation,SimulationResult, MinimalPaths, RandomWalk, LimitedVisibility,
+export Config, Simulation, GraphWithCaches, MinimalPaths, RandomWalk, LimitedVisibility,
        simulate, assign_capacity_per_edge, distribute_total_capacity
 export make_graph_connected!, TransitionMatrix, distances, transitions,
        expected_limited_visibility_route_length, average_expected_limited_visibility_route_length
@@ -23,7 +23,8 @@ export Modifier, ModifierEdgeCapacity, prepare_observer
 export observer_hook_generated!, observer_hook_forwarded!, observer_hook_arrived!,
        observer_hook_edge_entered!, observer_hook_before_service!, modifier_hook_before_service!
 
-public prepare_modifier
+public prepare_modifier, observer_needs_distance_matrix, observer_needs_transition_matrix,
+       modifier_needs_distance_matrix, modifier_needs_transition_matrix
 
 include("parameters.jl")
 include("connectivity.jl")

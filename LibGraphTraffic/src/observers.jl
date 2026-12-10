@@ -3,12 +3,15 @@ abstract type Observer end
 observer_hook_generated!(observer::Observer, message::Message, time::UInt64)::Nothing = nothing
 observer_hook_forwarded!(observer::Observer, message::Message, vertex::UInt16, time::UInt64)::Nothing = nothing
 observer_hook_arrived!(observer::Observer, message::Message, time::UInt64)::Nothing = nothing
-observer_hook_arrived!(observer::Observer, message::Message, time::UInt64, ::Function)::Nothing =
+observer_hook_arrived!(observer::Observer, message::Message, time::UInt64, ::GraphWithCaches)::Nothing =
     observer_hook_arrived!(observer,message,time)
 observer_hook_edge_entered!(observer::Observer, edge_id::Int, message::Message, time::UInt64)::Nothing = nothing
 observer_hook_before_service!(observer::Observer, time::UInt64, edges::Vector{EdgeState})::Nothing = nothing
+observer_needs_distance_matrix(observer::Observer)::Bool=false
+observer_needs_transition_matrix(observer::Observer)::Bool=false
 
-function prepare_observer(observer::O, ::Topology)::O where {O<:Observer}
+
+function prepare_observer(observer::O, ::GraphWithCaches)::O where {O<:Observer}
     observer
 end
 

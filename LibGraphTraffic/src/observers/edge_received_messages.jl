@@ -5,8 +5,8 @@ end
 ObserverEdgeReceivedMessages(; warmup::Integer=0)::ObserverEdgeReceivedMessages =
     ObserverEdgeReceivedMessages(validate_warmup(warmup),UInt64[])
 
-function prepare_observer(o::ObserverEdgeReceivedMessages, topology::Topology)::ObserverEdgeReceivedMessages
-    return ObserverEdgeReceivedMessages(o.warmup,zeros(UInt64,ne(topology.graph)))
+function prepare_observer(o::ObserverEdgeReceivedMessages, graph_with_caches::GraphWithCaches)::ObserverEdgeReceivedMessages
+    return ObserverEdgeReceivedMessages(o.warmup,zeros(UInt64,ne(graph_with_caches.graph)))
 end
 
 function observer_hook_edge_entered!(stats::ObserverEdgeReceivedMessages, edge_id::Int, ::Message, time::UInt64)::Nothing

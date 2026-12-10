@@ -15,7 +15,9 @@ function ObserverVertexStats(; warmup::Integer=0)::ObserverVertexStats
     return ObserverVertexStats(validate_warmup(warmup),0)
 end
 
-function prepare_observer(o::ObserverVertexStats,t::Topology)::ObserverVertexStats
+observer_needs_distance_matrix(::ObserverVertexStats)::Bool = true
+
+function prepare_observer(o::ObserverVertexStats,t::GraphWithCaches)::ObserverVertexStats
     return ObserverVertexStats(o.warmup,nv(t.graph))
 end
 
@@ -33,13 +35,13 @@ function observer_hook_forwarded!(s::ObserverVertexStats,m::Message,v::UInt16,ti
     s.forwarded[v] += 1
     return nothing
 end
-function observer_hook_arrived!(s::ObserverVertexStats,m::Message,time::UInt64,get_distances::F)::Nothing where {F<:Function}
+function observer_hook_arrived!(s::ObserverVertexStats,m::Message,time::UInt64,graph_with_caches::GraphWithCaches)::Nothing
     creation = created_time(m)
     if creation <= s.warmup
         return
     end
     v = destination(m)
-    distance = get_distances()[source(m),v]
+    distance = distances(graph_with_caches)[source(m),v]
     s.arrived[v] += 1
     s.travel_time[v] += time-creation+1
     s.distance[v] += distance

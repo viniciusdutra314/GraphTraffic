@@ -20,8 +20,8 @@ function ModifierEdgeCapacity(; free_flow_rate::Real,
                          Vector{Float64}[],Vector{Float64}[])
 end
 
-function prepare_modifier(m::ModifierEdgeCapacity, topology::Topology)::ModifierEdgeCapacity
-    edge_count = ne(topology.graph)
+function prepare_modifier(m::ModifierEdgeCapacity, graph_with_caches::GraphWithCaches)::ModifierEdgeCapacity
+    edge_count = ne(graph_with_caches.graph)
     append!(m.past_histograms, (Float64[] for _ in 1:edge_count))
     append!(m.current_histograms, (Float64[] for _ in 1:edge_count))
     return m

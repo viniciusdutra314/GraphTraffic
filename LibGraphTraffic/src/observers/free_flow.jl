@@ -6,8 +6,8 @@ end
 ObserverFreeFlowRate(; warmup::Integer=0)::ObserverFreeFlowRate =
     ObserverFreeFlowRate(validate_warmup(warmup),0,UInt64[])
 
-function prepare_observer(o::ObserverFreeFlowRate, topology::Topology)::ObserverFreeFlowRate
-    ObserverFreeFlowRate(o.warmup,0,zeros(UInt64,ne(topology.graph)))
+function prepare_observer(o::ObserverFreeFlowRate, graph_with_caches::GraphWithCaches)::ObserverFreeFlowRate
+    ObserverFreeFlowRate(o.warmup,0,zeros(UInt64,ne(graph_with_caches.graph)))
 end
 
 function observer_hook_before_service!(o::ObserverFreeFlowRate, time::UInt64, edges::Vector{EdgeState})::Nothing

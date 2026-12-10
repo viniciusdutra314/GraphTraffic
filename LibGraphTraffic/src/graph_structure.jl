@@ -11,9 +11,8 @@ function build_distance_matrix(g::AbstractSimpleGraph)::Matrix{UInt16}
     end
     D
 end
-const DistanceCache = Base.OncePerProcess{Matrix{UInt16}}
 
-function build_transitions(g::AbstractSimpleGraph, D::Union{Nothing,AbstractMatrix{UInt16}})::TransitionMatrix
+function build_transitions(g::AbstractSimpleGraph, D::AbstractMatrix{UInt16})::TransitionMatrix
     n = nv(g)
     transitions = TransitionMatrix(undef,n,n)
     for dest in 1:n
@@ -31,31 +30,24 @@ function build_transitions(g::AbstractSimpleGraph, D::Union{Nothing,AbstractMatr
     end
     transitions
 end
-const TransitionCache = Base.OncePerProcess{TransitionMatrix}
 
-struct Topology{D<:DistanceCache,T<:TransitionCache}
+struct GraphWithCaches
     graph::StaticGraph{Int,Int}
     edge2id::Dict{Edge{Int},Int}
-    distance_cache::D
-    transition_cache::T
+    distance_cache::Union{Nothing,Matrix{UInt16}}
+    transition_cache::Union{Nothing,TransitionMatrix}
 end
 
-function Topology(g::AbstractSimpleGraph)::Topology
-    !is_directed(g) || throw(ArgumentError("the simulator requires an undirected graph"))
-    2 <= nv(g) <= typemax(UInt16) || throw(ArgumentError("vertex count must be in 2:65535"))
-    simple_graph = SimpleGraph{Int}(g)
-    ne(simple_graph) == ne(g) || throw(ArgumentError("parallel edges are unsupported"))
-    is_connected(simple_graph) || throw(ArgumentError("the simulator requires a connected graph"))
-    !has_self_loops(simple_graph) || throw(ArgumentError("self loops are unsupported"))
-    graph = StaticGraph{Int,Int}(StaticGraph(simple_graph))
-    edge2id = Dict(canonical_edge(edge) => id for (id,edge) in enumerate(edges(graph)))
-    dc = DistanceCache(() -> build_distance_matrix(graph))
-    tc = TransitionCache(() -> build_transitions(graph,dc()))
-    Topology(graph,edge2id,dc,tc)
+function distances(t::GraphWithCaches)::Matrix{UInt16}
+    t.distance_cache !== nothing || throw(ArgumentError("distance cache was not requested by the configurations"))
+    return t.distance_cache
 end
 
-distances(t::Topology)::Matrix{UInt16} = t.distance_cache()
-transitions(t::Topology)::TransitionMatrix = t.transition_cache()
-neighbors_slice(t::Topology, v::UInt16)::AbstractVector{Int} = neighbors(t.graph,v)
-canonical_edge_id(t::Topology, edge::AbstractEdge)::Int = t.edge2id[canonical_edge(edge)]
-canonical_edge_id(t::Topology, source::UInt16, target::UInt16)::Int = canonical_edge_id(t,Edge(source,target))
+function transitions(t::GraphWithCaches)::TransitionMatrix
+    t.transition_cache !== nothing || throw(ArgumentError("transition cache was not requested by the configurations"))
+    return t.transition_cache
+end
+
+neighbors_slice(t::GraphWithCaches, v::UInt16)::AbstractVector{Int} = neighbors(t.graph,v)
+canonical_edge_id(t::GraphWithCaches, edge::AbstractEdge)::Int = t.edge2id[canonical_edge(edge)]
+canonical_edge_id(t::GraphWithCaches, source::UInt16, target::UInt16)::Int = canonical_edge_id(t,Edge(source,target))

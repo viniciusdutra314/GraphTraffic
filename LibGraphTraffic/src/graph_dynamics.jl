@@ -41,16 +41,18 @@ created_time(m::Message)::UInt32 = m.packed & MAX_MESSAGE_TIME
 forward_message(m::Message, next_edge::AbstractEdge)::Message =
     Message(source(m),destination(m),created_time(m),next_edge)
 
-prepare_routing(::RandomWalk,t::Topology)::Nothing = nothing
-prepare_routing(::MinimalPaths,t::Topology)::TransitionMatrix = transitions(t)
-prepare_routing(::LimitedVisibility,t::Topology)::Tuple{Matrix{UInt16},TransitionMatrix} = (distances(t),transitions(t))
-next_vertex(rng::AbstractRNG, ::RandomWalk, ::Nothing, t::Topology,
+routing_needs_matrices(::RandomWalk)::Bool = false
+routing_needs_matrices(::MinimalPaths)::Bool = true
+routing_needs_matrices(routing::LimitedVisibility)::Bool = routing.radius > 0
+
+next_vertex(rng::AbstractRNG, ::RandomWalk, t::GraphWithCaches,
             current::UInt16, target::UInt16)::UInt16 = UInt16(rand(rng,neighbors_slice(t,current)))
-next_vertex(rng::AbstractRNG, ::MinimalPaths, table::TransitionMatrix, t::Topology,
-            current::UInt16, target::UInt16)::UInt16 = rand(rng,table[current,target])
-function next_vertex(rng::AbstractRNG, routing::LimitedVisibility,
-                     table::Tuple{Matrix{UInt16},TransitionMatrix}, t::Topology,
+next_vertex(rng::AbstractRNG, ::MinimalPaths, t::GraphWithCaches,
+            current::UInt16, target::UInt16)::UInt16 = rand(rng,transitions(t)[current,target])
+function next_vertex(rng::AbstractRNG, routing::LimitedVisibility, t::GraphWithCaches,
                      current::UInt16, target::UInt16)::UInt16
-    D, T = table
-    D[current,target] > routing.radius ? rand(rng,neighbors_slice(t,current)) : rand(rng,T[current,target])
+    if iszero(routing.radius) || distances(t)[current,target] > routing.radius
+        return next_vertex(rng,RandomWalk(),t,current,target)
+    end
+    return next_vertex(rng,MinimalPaths(),t,current,target)
 end

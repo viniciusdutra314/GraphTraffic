@@ -29,70 +29,79 @@ struct Config{R<:Routing,C<:AbstractDict{<:AbstractEdge,<:Unsigned},
     end
 end
 
-struct Simulation{T<:Topology,C<:Config}
-    topology::T
-    config::C
-    edge_states::Vector{EdgeState}
+function GraphWithCaches(g::AbstractSimpleGraph, configs::AbstractVector{<:Config})::GraphWithCaches
+    !is_directed(g) || throw(ArgumentError("the simulator requires an undirected graph"))
+    2 <= nv(g) <= typemax(UInt16) || throw(ArgumentError("vertex count must be in 2:65535"))
+    simple_graph = SimpleGraph{Int}(g)
+    ne(simple_graph) == ne(g) || throw(ArgumentError("parallel edges are unsupported"))
+    is_connected(simple_graph) || throw(ArgumentError("the simulator requires a connected graph"))
+    !has_self_loops(simple_graph) || throw(ArgumentError("self loops are unsupported"))
+    graph = StaticGraph{Int,Int}(StaticGraph(simple_graph))
+    edge2id = Dict(canonical_edge(edge) => id for (id,edge) in enumerate(edges(graph)))
+    routing_needs_caches = any(config -> routing_needs_matrices(config.routing),configs)
+    needs_transitions = routing_needs_caches || any(config ->
+        any(observer_needs_transition_matrix,config.observers) ||
+        modifier_needs_transition_matrix(config.modifier),configs)
+    needs_distances = needs_transitions || any(config ->
+        any(observer_needs_distance_matrix,config.observers) ||
+        modifier_needs_distance_matrix(config.modifier),configs)
+    distance_cache = needs_distances ? build_distance_matrix(graph) : nothing
+    transition_cache = needs_transitions ? build_transitions(graph,distance_cache) : nothing
+    return GraphWithCaches(graph,edge2id,distance_cache,transition_cache)
 end
 
-struct SimulationResult{G<:AbstractSimpleGraph,C<:Config}
+struct Simulation{G<:AbstractSimpleGraph,C<:Config}
     graph::G
     config::C
     edge_states::Vector{EdgeState}
-    function SimulationResult(s::Simulation)::SimulationResult
-        return new{typeof(s.topology.graph),typeof(s.config)}(s.topology.graph,s.config,s.edge_states)
-    end
 end
 
-simulate(graph::AbstractSimpleGraph, config::Config)::SimulationResult = simulate_on_topology(Topology(graph), config)
-
-function simulate_on_topology(topology::Topology, config::Config)::SimulationResult
+function simulate_on_graph(graph_with_caches::GraphWithCaches, config::Config)::Simulation
     initial_capacity = deepcopy(config.initial_capacity)
-    capacities = validate_initial_capacity(topology.graph,initial_capacity)
-    prepared_observers = map(o -> prepare_observer(deepcopy(o),topology),config.observers)
+    capacities = validate_initial_capacity(graph_with_caches.graph,initial_capacity)
+    prepared_observers = map(o -> prepare_observer(deepcopy(o),graph_with_caches),config.observers)
     prepared_observers isa Tuple{Vararg{Observer}} ||
         throw(ArgumentError("prepare_observer must return an Observer instance"))
     edge_states = [EdgeState(canonical_edge(edge),UInt64(capacities[canonical_edge(edge)]))
-                   for edge in edges(topology.graph)]
-    prepared_modifier = prepare_modifier(deepcopy(config.modifier),topology)
+                   for edge in edges(graph_with_caches.graph)]
+    prepared_modifier = prepare_modifier(deepcopy(config.modifier),graph_with_caches)
     prepared_config = Config(; routing=deepcopy(config.routing), message_rate=config.message_rate,
         initial_capacity, config.iterations, config.rng, observers=prepared_observers, modifier=prepared_modifier,
         metadata=config.metadata)
-    routing_table = prepare_routing(prepared_config.routing,topology)
-    run_ticks!(topology,prepared_config,edge_states,routing_table)
-    return SimulationResult(Simulation(topology,prepared_config,edge_states))
+    run_ticks!(graph_with_caches,prepared_config,edge_states)
+    return Simulation(graph_with_caches.graph,prepared_config,edge_states)
 end
 
-function Base.getproperty(sim::SimulationResult, name::Symbol)::Any
+function Base.getproperty(sim::Simulation, name::Symbol)::Any
     if name === :observers
         return getfield(sim,:config).observers
     end
     return getfield(sim,name)
 end
 
-Base.propertynames(sim::SimulationResult, private::Bool=false)::Tuple{Vararg{Symbol}} =
+Base.propertynames(sim::Simulation, private::Bool=false)::Tuple{Vararg{Symbol}} =
     (fieldnames(typeof(sim))...,:observers)
 
-function observer(sim::SimulationResult, ::Type{O})::O where {O<:Observer}
+function observer(sim::Simulation, ::Type{O})::O where {O<:Observer}
     index = findfirst(o -> typeof(o) === O,sim.observers)
     index !== nothing || throw(ArgumentError("simulation does not have an observer of type $O"))
     return sim.observers[index]
 end
 
-function total_edge_capacity(sim::SimulationResult)::UInt
+function total_edge_capacity(sim::Simulation)::UInt
     total = sum((BigInt(edge.capacity) for edge in sim.edge_states); init=big(0))
     total <= typemax(UInt) || throw(ArgumentError("total edge capacity does not fit UInt"))
     return UInt(total)
 end
 
-average_edge_capacity(sim::SimulationResult)::Float64 = mean(Float64(edge.capacity) for edge in sim.edge_states)
+average_edge_capacity(sim::Simulation)::Float64 = mean(Float64(edge.capacity) for edge in sim.edge_states)
 
-function generate_messages!(topology::Topology, config::Config, edge_states::Vector{EdgeState},
-                            rng::AbstractRNG, routing_table::T,
-                            generation_trial::Bernoulli{Float64}, time::UInt64)::Nothing where {T}
-    vertex_count = nv(topology.graph)
+function generate_messages!(graph_with_caches::GraphWithCaches, config::Config, edge_states::Vector{EdgeState},
+                            rng::AbstractRNG,
+                            generation_trial::Bernoulli{Float64}, time::UInt64)::Nothing
+    vertex_count = nv(graph_with_caches.graph)
     creation = UInt32(time)
-    for vertex in vertices(topology.graph)
+    for vertex in vertices(graph_with_caches.graph)
         if !rand(rng,generation_trial)
             continue
         end
@@ -101,9 +110,9 @@ function generate_messages!(topology::Topology, config::Config, edge_states::Vec
         while dest == source
             dest = UInt16(rand(rng,1:vertex_count))
         end
-        next = next_vertex(rng,config.routing,routing_table,topology,source,dest)
+        next = next_vertex(rng,config.routing,graph_with_caches,source,dest)
         first_edge = Edge(source,next)
-        edge_id = canonical_edge_id(topology,first_edge)
+        edge_id = canonical_edge_id(graph_with_caches,first_edge)
         msg = Message(first_edge,dest,creation)
         add_message!(edge_states[edge_id],msg)
         foreach(o -> observer_hook_generated!(o,msg,time),config.observers)
@@ -112,15 +121,13 @@ function generate_messages!(topology::Topology, config::Config, edge_states::Vec
     return nothing
 end
 
-function run_ticks!(topology::Topology, config::Config, edge_states::Vector{EdgeState},
-                    routing_table::T)::Nothing where {T}
+function run_ticks!(graph_with_caches::GraphWithCaches, config::Config, edge_states::Vector{EdgeState})::Nothing
     rng = config.rng
-    get_distances = () -> distances(topology)
     generation_trial = Bernoulli(config.message_rate)
     staged = Vector{@NamedTuple{edge_id::Int,message::Message}}()
     edge_indices = collect(eachindex(edge_states))
     for time in UInt64(1):UInt64(config.iterations)
-        generate_messages!(topology,config,edge_states,rng,routing_table,generation_trial,time)
+        generate_messages!(graph_with_caches,config,edge_states,rng,generation_trial,time)
         foreach(o -> observer_hook_before_service!(o,time,edge_states),config.observers)
         modifier_hook_before_service!(config.modifier,time,edge_states)
         shuffle!(rng,edge_indices)
@@ -128,11 +135,11 @@ function run_ticks!(topology::Topology, config::Config, edge_states::Vector{Edge
             serve_messages!(edge_state) do msg
                 exit_vertex = message_exit_vertex(msg,edge_state)
                 if exit_vertex == destination(msg)
-                    foreach(o -> observer_hook_arrived!(o,msg,time,get_distances),config.observers)
+                    foreach(o -> observer_hook_arrived!(o,msg,time,graph_with_caches),config.observers)
                 else
-                    next = next_vertex(rng,config.routing,routing_table,topology,exit_vertex,destination(msg))
+                    next = next_vertex(rng,config.routing,graph_with_caches,exit_vertex,destination(msg))
                     next_edge = Edge(exit_vertex,next)
-                    next_edge_id = canonical_edge_id(topology,next_edge)
+                    next_edge_id = canonical_edge_id(graph_with_caches,next_edge)
                     forwarded = forward_message(msg,next_edge)
                     push!(staged,(edge_id=next_edge_id,message=forwarded))
                     foreach(o -> observer_hook_forwarded!(o,forwarded,exit_vertex,time),config.observers)
@@ -149,76 +156,4 @@ function run_ticks!(topology::Topology, config::Config, edge_states::Vector{Edge
 end
 
 
-function shuffle_identity_groups(items::AbstractVector{T},projection::F=identity,rng::AbstractRNG=Random.default_rng())::Vector{T} where {T,F}
-    identity_dict = IdDict{Any, Vector{T}}()
-    groups = Vector{T}[]
-    for item in items
-        equivalent_items = get!(identity_dict, projection(item)) do
-            group = T[]
-            push!(groups, group)
-            group
-        end
-        push!(equivalent_items, item)
-    end
-    shuffle!(rng,groups)
-    foreach(group -> shuffle!(rng,group),groups)
-    return collect(Iterators.flatten(groups))
-end
 
-function simulate_with(jobs::AbstractVector{<:Tuple{AbstractSimpleGraph,Config}},
-                  on_result::F;
-                  ntasks::Integer=Threads.threadpoolsize())::Nothing where {F}
-    ntasks > 0 || throw(ArgumentError("ntasks must be positive"))
-    shuffled_jobs=shuffle_identity_groups(jobs,first)
-
-    total_num_jobs = length(shuffled_jobs)
-    if total_num_jobs == 0
-        return nothing
-    end
-    topology_lock = ReentrantLock()
-    current_graph,_ = first(shuffled_jobs)
-    current_topology = Topology(current_graph)
-    current_index=1
-    p=ProgressMeter.Progress(total_num_jobs)
-
-    @sync for _ in 1:ntasks
-        Threads.@spawn begin
-            while true
-                work = lock(topology_lock) do
-                    i = current_index
-                    if i > total_num_jobs
-                        return nothing
-                    end
-                    graph, config = shuffled_jobs[i]
-                    if graph !== current_graph
-                        current_topology = Topology(graph)
-                        current_graph = graph
-                    end
-                    current_index += 1
-                    return (current_topology, config)
-                end
-                if work === nothing
-                    break
-                end
-                topology, config = work
-                on_result(simulate_on_topology(topology, config))
-                ProgressMeter.next!(p)
-            end
-        end
-    end
-    return nothing
-end
-
-function simulate(jobs::AbstractVector{<:Tuple{AbstractSimpleGraph,Config}},
-    output_path::AbstractString;
-    ntasks::Integer=Threads.threadpoolsize(), append::Bool=false)::Nothing
-    ntasks > 0 || throw(ArgumentError("ntasks must be positive"))
-    write_lock = ReentrantLock()
-    JLD2.jldopen(output_path, append ? "a+" : "w") do f
-        on_result = sim -> lock(write_lock) do
-            f["jobs/$(UUIDs.uuid4())"] = sim
-        end
-        simulate_with(jobs, on_result; ntasks=ntasks)
-    end
-    return nothing
-end
