@@ -45,7 +45,7 @@ function generate_data(graphs::AbstractDict{<:AbstractString,<:AbstractSimpleGra
         end
     end
 
-    simulate(adapted_capacity_jobs, output_file; ntasks)
+    run_simulations(adapted_capacity_jobs, output_file)
 
     fixed_capacity_jobs = JLD2.jldopen(output_file, "r") do file
         jobs = file["jobs"]
@@ -59,12 +59,12 @@ function generate_data(graphs::AbstractDict{<:AbstractString,<:AbstractSimpleGra
             return (graph, config)
         end
     end
-    simulate(fixed_capacity_jobs, output_file; ntasks, append=true)
+    run_simulations(fixed_capacity_jobs, output_file)
     return nothing
 end
 
 
-function analyze(sim::SimulationResult)::NamedTuple
+function analyze(sim::Simulation)::NamedTuple
     conf=sim.config
     metadata=conf.metadata
     visibility_radius=conf.routing.radius

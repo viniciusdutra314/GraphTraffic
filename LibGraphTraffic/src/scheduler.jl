@@ -1,5 +1,6 @@
 import Distributed
 import Base.Threads
+import ProgressMeter
 
 struct GroupID
     value::Int
@@ -79,18 +80,21 @@ end
 
 const SIMULATION_JLD2_LOCK = ReentrantLock()
 
-function append_simulation_jld2(sim::Simulation, output_file::AbstractString)::Nothing
+function append_simulation_jld2(sim::Simulation, output_file::AbstractString,
+                                progress_ref::Distributed.RemoteChannel)::Nothing
     Distributed.myid() == 1 || error("Simulation output belongs to process 1")
     lock(SIMULATION_JLD2_LOCK) do
         JLD2.jldopen(output_file, "a+") do file
             file["jobs/$(UUIDs.uuid4())"] = sim
         end
+        ProgressMeter.next!(fetch(progress_ref))
     end
     return nothing
 end
 
 function process_simulations(groups::Vector{Vector{T}}, scheduler_ref::Distributed.RemoteChannel,
-                             output_file::AbstractString, num_tasks::Int)::Nothing where {T}
+                             output_file::AbstractString, num_tasks::Int,
+                             progress_ref::Distributed.RemoteChannel)::Nothing where {T}
     caches_alive = Dict{GroupID,GraphWithCaches}()
     caches_alive_lock = ReentrantLock()
     group_locks = [ReentrantLock() for _ in groups]
@@ -128,7 +132,10 @@ function process_simulations(groups::Vector{Vector{T}}, scheduler_ref::Distribut
                 config = last(group_jobs[next_job.simulation_id.value])
                 simulation = simulate_on_graph(graph_with_cache, config)
                 push!(futures_write_to_disk,
-                    Distributed.remotecall(append_simulation_jld2, 1, simulation, output_file))
+                    Distributed.remotecall(append_simulation_jld2, 1, simulation, output_file, progress_ref))
+                if Distributed.myid() == 1
+                    yield()
+                end
             end
             foreach(fetch, futures_write_to_disk)
         end
@@ -139,7 +146,8 @@ end
 function run_simulations(jobs::AbstractVector{<:Tuple{AbstractSimpleGraph,Config}},
                          output_file::AbstractString;
                          pids::Vector{Int}=Distributed.procs(),
-                         ntasks_per_process::Union{AbstractDict{Int,Int},Nothing}=nothing)::Nothing
+                         ntasks_per_process::Union{AbstractDict{Int,Int},Nothing}=nothing,
+                         show_progress::Bool=true)::Nothing
     Distributed.myid() == 1 || throw(ArgumentError("run_simulations must be called on process 1"))
     !isempty(pids) || throw(ArgumentError("pids must not be empty"))
     allunique(pids) || throw(ArgumentError("pids must not contain duplicates"))
@@ -152,15 +160,24 @@ function run_simulations(jobs::AbstractVector{<:Tuple{AbstractSimpleGraph,Config
     groups = find_and_shuffle_identity_groups(jobs, first)
     scheduler_ref = Distributed.RemoteChannel()
     put!(scheduler_ref, SchedulerState(groups))
+    progress_ref = Distributed.RemoteChannel()
+    progress = ProgressMeter.Progress(length(jobs); output=stdout,
+        desc="Simulations: ", enabled=show_progress)
+    if !isempty(jobs)
+        ProgressMeter.update!(progress, 0; force=true)
+    end
+    put!(progress_ref, progress)
     futures_processes = Distributed.Future[]
     for pid in pids
         num_tasks = isnothing(ntasks_per_process) ?
             Distributed.remotecall_fetch(Threads.threadpoolsize, pid) : ntasks_per_process[pid]
         push!(futures_processes, Distributed.remotecall(
-            process_simulations, pid, groups, scheduler_ref, abspath(output_file), num_tasks))
+            process_simulations, pid, groups, scheduler_ref, abspath(output_file), num_tasks, progress_ref))
     end
     foreach(fetch, futures_processes)
     close(scheduler_ref)
     finalize(scheduler_ref)
+    close(progress_ref)
+    finalize(progress_ref)
     return nothing
 end

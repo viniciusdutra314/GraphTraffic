@@ -2,7 +2,7 @@
 
 julia_version = "1.13.4"
 manifest_format = "2.1"
-project_hash = "da1a9cbb5fe87697711c1d8a22fdfdbc422c9a98"
+project_hash = "2679bc6cfe98b962ae85577f93567aa843d26e17"
 
 [[deps.AbstractFFTs]]
 deps = ["LinearAlgebra"]
@@ -1057,7 +1057,7 @@ uuid = "e37daf67-58a4-590a-8e99-b0245dd2ffc5"
 version = "1.9.7+0"
 
 [[deps.LibGraphTraffic]]
-deps = ["CSV", "DataFrames", "Distributions", "Graphs", "JLD2", "LinearAlgebra", "ProgressMeter", "Random", "SparseArrays", "StaticGraphs", "Statistics", "UUIDs"]
+deps = ["CSV", "DataFrames", "Distributed", "Distributions", "Graphs", "JLD2", "LinearAlgebra", "ProgressMeter", "Random", "SparseArrays", "StaticGraphs", "Statistics", "UUIDs"]
 path = "LibGraphTraffic"
 uuid = "1b8d8c43-06e4-49e1-a63e-bcea520cf9c8"
 version = "0.1.0"
