@@ -29,7 +29,7 @@ struct Config{R<:Routing,C<:AbstractDict{<:AbstractEdge,<:Unsigned},
     end
 end
 
-function GraphWithCaches(g::AbstractSimpleGraph, configs::AbstractVector{<:Config})::GraphWithCaches
+function GraphWithCaches(g::AbstractSimpleGraph, configs::AbstractVector{<:Config};ntasks=Threads.threadpoolsize())::GraphWithCaches
     !is_directed(g) || throw(ArgumentError("the simulator requires an undirected graph"))
     2 <= nv(g) <= typemax(UInt16) || throw(ArgumentError("vertex count must be in 2:65535"))
     simple_graph = SimpleGraph{Int}(g)

@@ -34,6 +34,7 @@ include("edge_state.jl")
 include("observers.jl")
 include("modifiers.jl")
 include("simulation.jl")
+include("scheduler.jl")
 include("absorbing_markov_chain.jl")
 end
 
