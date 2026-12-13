@@ -4,12 +4,13 @@ using Graphs: barabasi_albert, erdos_renyi, diameter
 using Graphs.SimpleGraphs: AbstractSimpleGraph
 using Graphs
 using DataFrames
-using StatsBase
+using StatsBase: mean, std
 using LibGraphTraffic
-import ..random_geometric_graph, ..watts_strogatz_given_m, ..distance_histogram
+import ..random_geometric_graph, ..watts_strogatz_given_m, ..distance_histogram, ..graphs_are_comparable
 using CairoMakie
 import JLD2
 
+const NUM_REPETION = 40
 
 function prepare_graphs(ntasks::Integer)::Dict{String,SimpleGraph}
     N = 1_000
@@ -19,6 +20,9 @@ function prepare_graphs(ntasks::Integer)::Dict{String,SimpleGraph}
     graph_erdos_reny=make_graph_connected!(erdos_renyi(N, E))
     graph_watts_strogatz=make_graph_connected!(watts_strogatz_given_m(N, E, β))
     graph_random_geometric=make_graph_connected!(random_geometric_graph(N, E))
+    @assert graphs_are_comparable([graph_barabasi,graph_erdos_reny,graph_watts_strogatz,graph_random_geometric])
+
+
     return Dict("barabasi"=>graph_barabasi,"erdos"=>graph_erdos_reny,
     "watts_strogatz"=>graph_watts_strogatz,"random_geometric"=>graph_random_geometric)
 end
@@ -27,19 +31,21 @@ end
 
 function generate_data(graphs::AbstractDict{<:AbstractString,<:AbstractSimpleGraph},
                        output_file::AbstractString, ntasks::Integer)::Nothing
-    iterations = 20_000
-    free_flow_rate = 0.99
+    iterations = 25_000
+    free_flow_rate = 0.95
     free_flow_sampling_time = 1_000
-    message_rate = 0.1
+    message_rate = 5e-2
     modifier = ModifierEdgeCapacity(; free_flow_rate, free_flow_sampling_time)
     observers = (ObserverVertexStats(),)
     adapted_capacity_jobs = Tuple{AbstractSimpleGraph,Config}[]
     for (graph_name, graph) in graphs
         initial_capacity = assign_capacity_per_edge(graph, 1)
-        for visibility in 0:diameter(graph)
+        visibilities=graph_name=="random_geometric" ? (0:5:diameter(graph)) :  0:diameter(graph)
+        for visibility in visibilities, repetition in 1:NUM_REPETION
             config = Config(; routing=LimitedVisibility(visibility), observers,
                 message_rate, initial_capacity, iterations, modifier,
                 metadata=Dict("graph_name" => graph_name, "capacity_strategy" => "adapted",
+                              "repetition" => repetition,
                               "job_id" => length(adapted_capacity_jobs)+1))
             push!(adapted_capacity_jobs, (graph, config))
         end
@@ -76,13 +82,22 @@ function analyze(sim::Simulation)::NamedTuple
         visibility=visibility_radius,
         real_avg_time=real_avg_time,
         expected_avg_time=expected_avg_time,
+        repetition=metadata["repetition"],
         job_id=metadata["job_id"],
         total_capacity=total_edge_capacity(sim),
         average_capacity=average_edge_capacity(sim)
         )
 end
 
-
+function summarize_results(table::DataFrame)::DataFrame
+    groups = groupby(table, [:graph_type, :visibility, :capacity_strategy]; sort=true)
+    return combine(groups) do group
+        travel_time = group.real_avg_time ./ group.expected_avg_time
+        capacity = group.average_capacity
+        return (travel_time=mean(travel_time), travel_time_sd=std(travel_time),
+                capacity=mean(capacity), capacity_sd=std(capacity))
+    end
+end
 
 function visualize(table::DataFrame, directory::AbstractString)::Nothing
     graph_titles = Dict(
@@ -93,6 +108,7 @@ function visualize(table::DataFrame, directory::AbstractString)::Nothing
     )
     graphs = JLD2.load(joinpath(directory, "artefacts", "graphs.jld2"), "graphs")
     graph_names = sort(collect(keys(graphs)))
+    points = summarize_results(table)
 
     function make_figure(ylabel; height=11, yscale=identity)
         fig = Figure(size=(16, height) .* 50)
@@ -111,7 +127,8 @@ function visualize(table::DataFrame, directory::AbstractString)::Nothing
 
     fig_distance, axes_distance = make_figure("Fraction of pairs beyond radius"; yscale=log10)
     fig_travel_time, axes_travel_time = make_figure("Mean travel time / theoretical free-flow mean")
-    fig_capacity, axes_capacity = make_figure("Average edge capacity"; height=9, yscale=log10)
+    capacity_scale = all(points.capacity .> points.capacity_sd) ? log10 : identity
+    fig_capacity, axes_capacity = make_figure("Average edge capacity"; height=9, yscale=capacity_scale)
     linkyaxes!(axes_distance...)
     linkyaxes!(axes_capacity...)
 
@@ -124,17 +141,20 @@ function visualize(table::DataFrame, directory::AbstractString)::Nothing
         barplot!(ax, distances[begin:end-1], survival; fillto=1e-6, color=:green)
     end
 
-    sort!(table, [:graph_type, :visibility])
-    for (ax_travel, ax_capacity, graph_df) in zip(
-        axes_travel_time, axes_capacity, groupby(table, :graph_type; sort=true)
+    for (ax_travel, ax_capacity, graph_points) in zip(
+        axes_travel_time, axes_capacity, groupby(points, :graph_type; sort=true)
     )
         hlines!(ax_travel,1.0,color=:gray,alpha=0.9,linestyle=:dashdot,label="Free-flow reference")
-        scatter!(ax_capacity, graph_df.visibility, graph_df.average_capacity,color=:darkorange)
-        for df in groupby(graph_df, :capacity_strategy)
+        for df in groupby(graph_points, :capacity_strategy)
             fixed = first(df.capacity_strategy) == "fixed"
-            scatter!(ax_travel, df.visibility, df.real_avg_time ./ df.expected_avg_time;
-                color=fixed ? :blue : :red,
+            color = fixed ? :blue : :red
+            errorbars!(ax_travel, df.visibility, df.travel_time, df.travel_time_sd; color, whiskerwidth=5)
+            scatter!(ax_travel, df.visibility, df.travel_time; color,
                 label=fixed ? "Uniform edge capacity" : "Non-uniform edge capacity")
+            if !fixed
+                errorbars!(ax_capacity, df.visibility, df.capacity, df.capacity_sd; color=:darkorange, whiskerwidth=5)
+                scatter!(ax_capacity, df.visibility, df.capacity; color=:darkorange)
+            end
         end
     end
     Legend(fig_travel_time[0, 1:2], axes_travel_time;

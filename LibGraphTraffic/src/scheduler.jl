@@ -131,10 +131,12 @@ function process_simulations(groups::Vector{Vector{T}}, scheduler_ref::Distribut
                 end
                 config = last(group_jobs[next_job.simulation_id.value])
                 simulation = simulate_on_graph(graph_with_cache, config)
-                push!(futures_write_to_disk,
-                    Distributed.remotecall(append_simulation_jld2, 1, simulation, output_file, progress_ref))
                 if Distributed.myid() == 1
+                    append_simulation_jld2(simulation, output_file, progress_ref)
                     yield()
+                else
+                    push!(futures_write_to_disk,
+                        Distributed.remotecall(append_simulation_jld2, 1, simulation, output_file, progress_ref))
                 end
             end
             foreach(fetch, futures_write_to_disk)

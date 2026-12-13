@@ -17,6 +17,16 @@ const graph_type_to_colors=Dict{String,RGB}(
     "watts" => RGB(0.569, 0.255, 0.675)
 )
 
+function graphs_are_comparable(graphs::AbstractVector{<:AbstractGraph}; tolerance::Real=0.01)::Bool
+    isfinite(tolerance) && tolerance >= 0 || throw(ArgumentError("tolerance must be finite and nonnegative"))
+    isempty(graphs) && return true
+
+    min_nodes, max_nodes = extrema(nv, graphs)
+    min_edges, max_edges = extrema(ne, graphs)
+    return max_nodes - min_nodes <= tolerance * min_nodes &&
+           max_edges - min_edges <= tolerance * min_edges
+end
+
 function distance_histogram(graph::Graphs.AbstractSimpleGraph)::Dict{UInt,UInt}
     dist_histogram=Dict{UInt,UInt}() 
     for source in vertices(graph)

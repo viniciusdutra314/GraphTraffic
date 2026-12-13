@@ -62,7 +62,7 @@ function modifier_hook_before_service!(m::ModifierEdgeCapacity, time::UInt64, ed
                 estimate += 1
             end
         end
-        edge.capacity = ceil(UInt64,sqrt(Float64(edge.capacity)*max(1,estimate)))
+        edge.capacity = round(UInt64,sqrt(Float64(edge.capacity)*max(1,estimate)))
         empty!(current_hist)
     end
     return nothing
