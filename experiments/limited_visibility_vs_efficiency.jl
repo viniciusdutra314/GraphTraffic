@@ -149,7 +149,7 @@ function visualize(table::DataFrame, directory::AbstractString)::Nothing
             fixed = first(df.capacity_strategy) == "fixed"
             color = fixed ? :blue : :red
             errorbars!(ax_travel, df.visibility, df.travel_time, df.travel_time_sd; color, whiskerwidth=5)
-            scatter!(ax_travel, df.visibility, df.travel_time; color,
+            scatter!(ax_travel, df.visibility, df.travel_time; color, alpha=0.5,
                 label=fixed ? "Uniform edge capacity" : "Non-uniform edge capacity")
             if !fixed
                 errorbars!(ax_capacity, df.visibility, df.capacity, df.capacity_sd; color=:darkorange, whiskerwidth=5)
